@@ -142,9 +142,10 @@ async fn auth_use_key_verifies_then_saves() {
             "object": "goodput.onboarding",
             "steps": [{"step": "signed_up", "at": "2026-12-01T00:00:00Z"}, {"step": "first_request", "at": null}]
         })))
-        .expect(2)
+        .expect(1)
         .mount(&server)
         .await;
+    mock_me(&server, KEY).await;
     let env = Env::new();
     env.cmd(&server)
         .args(["--profile", "work", "auth", "use-key", KEY])
@@ -163,7 +164,43 @@ async fn auth_use_key_verifies_then_saves() {
         .success()
         .stdout(predicate::str::contains("Authenticated"))
         .stdout(predicate::str::contains("yes"))
-        .stdout(predicate::str::contains("1/2 steps"));
+        .stdout(predicate::str::contains("Acme (org_1)"))
+        .stdout(predicate::str::contains("client goodput-cli"))
+        .stdout(predicate::str::contains("ada@example.com"));
+}
+
+async fn mock_me(server: &MockServer, key: &str) {
+    Mock::given(method("GET"))
+        .and(path("/v1/me"))
+        .and(header("authorization", format!("Bearer {key}").as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "auth": "key",
+            "account": {"id": "org_1", "name": "Acme"},
+            "user": {"id": "usr_1", "name": "Ada", "email": "ada@example.com"},
+            "key": {"id": "key_1", "name": "goodput-cli on box", "masked": "gp_live_new_…",
+                    "workload_scope": [], "profile": "prod", "client": "goodput-cli",
+                    "created_at": "2026-12-11T10:00:00Z", "last_used_at": null, "frozen": false}
+        })))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auth_status_falls_back_when_the_server_has_no_me() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/onboarding"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"steps": []})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let env = Env::new();
+    env.cmd(&server)
+        .env("GOODPUT_API_KEY", KEY)
+        .args(["auth", "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Authenticated"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -297,16 +334,142 @@ async fn keys_list_explains_session_only() {
         .stderr(predicate::str::contains("console.goodput.dev/keys"));
 }
 
+const NEW_KEY: &str = "gp_live_new_0123456789abcdef";
+
+async fn mock_device_start(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/v1/auth/device"))
+        .and(body_partial_json(
+            json!({"client": "goodput-cli", "name": "goodput-cli on box"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "device_code": "dc_secret",
+            "user_code": "BCDF-GHJK",
+            "verification_uri": "https://console.example/device",
+            "verification_uri_complete": "https://console.example/device?user_code=BCDF-GHJK",
+            "expires_in": 900,
+            "interval": 0
+        })))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+fn device_error(code: &str) -> ResponseTemplate {
+    ResponseTemplate::new(400).set_body_json(json!({
+        "error": {"message": format!("{code} from the API"), "type": "invalid_request_error",
+                  "param": null, "code": code, "interval": 0}
+    }))
+}
+
+async fn mock_device_token(server: &MockServer, last: ResponseTemplate) {
+    Mock::given(method("POST"))
+        .and(path("/v1/auth/device/token"))
+        .and(body_partial_json(json!({"device_code": "dc_secret"})))
+        .respond_with(device_error("authorization_pending"))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/auth/device/token"))
+        .respond_with(last)
+        .with_priority(2)
+        .mount(server)
+        .await;
+}
+
+fn token_ok() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "access_token": NEW_KEY,
+        "token_type": "Bearer",
+        "key": {"id": "key_1", "name": "goodput-cli on box", "masked": "gp_live_new_…",
+                "workload_scope": [], "profile": "prod", "client": "goodput-cli",
+                "created_at": "2026-12-11T10:00:00Z", "last_used_at": null, "frozen": false},
+        "account": {"id": "org_1", "name": "Acme"}
+    }))
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn auth_login_points_to_use_key() {
+async fn auth_login_runs_the_device_flow_and_saves_the_key() {
     let server = MockServer::start().await;
+    mock_device_start(&server).await;
+    mock_device_token(&server, token_ok()).await;
+    mock_me(&server, NEW_KEY).await;
     let env = Env::new();
     env.cmd(&server)
-        .args(["auth", "login"])
+        .env("HOSTNAME", "box.local")
+        .args(["--profile", "work", "auth", "login", "--no-browser"])
         .assert()
-        .code(1)
-        .stderr(predicate::str::contains("coming soon"))
-        .stderr(predicate::str::contains("goodput auth use-key"));
+        .success()
+        .stderr(predicate::str::contains("BCDF-GHJK"))
+        .stderr(predicate::str::contains(
+            "https://console.example/device?user_code=BCDF-GHJK",
+        ))
+        .stdout(predicate::str::contains("Signed in to Acme (org_1)."))
+        .stdout(predicate::str::contains("goodput-cli on box"))
+        .stdout(predicate::str::contains(NEW_KEY).not());
+    let cfg = env.config_text();
+    assert!(cfg.contains("[profiles.work]"), "{cfg}");
+    assert!(cfg.contains(NEW_KEY), "{cfg}");
+
+    env.cmd(&server)
+        .args(["--profile", "work", "auth", "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Acme (org_1)"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auth_login_json_keeps_stdout_clean() {
+    let server = MockServer::start().await;
+    mock_device_start(&server).await;
+    mock_device_token(&server, token_ok()).await;
+    let env = Env::new();
+    let out = env
+        .cmd(&server)
+        .env("HOSTNAME", "box")
+        .args(["--json", "auth", "login", "--no-browser"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["account"]["id"], "org_1");
+    assert_eq!(v["key"]["client"], "goodput-cli");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains(NEW_KEY));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auth_login_denied_saves_nothing() {
+    let server = MockServer::start().await;
+    mock_device_start(&server).await;
+    mock_device_token(&server, device_error("access_denied")).await;
+    let env = Env::new();
+    env.cmd(&server)
+        .env("HOSTNAME", "box")
+        .args(["auth", "login", "--no-browser"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains(
+            "sign-in failed: access_denied from the API",
+        ))
+        .stderr(predicate::str::contains("If that was a mistake"));
+    assert!(!env.config.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auth_login_expired_saves_nothing() {
+    let server = MockServer::start().await;
+    mock_device_start(&server).await;
+    mock_device_token(&server, device_error("expired_token")).await;
+    let env = Env::new();
+    env.cmd(&server)
+        .env("HOSTNAME", "box")
+        .args(["auth", "login", "--no-browser"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("15 minutes"));
+    assert!(!env.config.exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

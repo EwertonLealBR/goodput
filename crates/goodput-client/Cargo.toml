@@ -19,6 +19,7 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { version = "1", default-features = false, features = ["time"] }
 toml.workspace = true
 url.workspace = true
 

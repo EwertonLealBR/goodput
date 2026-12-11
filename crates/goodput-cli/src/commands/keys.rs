@@ -38,13 +38,23 @@ async fn list(ctx: &Ctx) -> Result<()> {
         println!("No API keys. Create one at {CONSOLE_KEYS_URL}");
         return Ok(());
     }
-    let mut t = table(&["id", "name", "key", "profile", "workloads", "last used", ""]);
+    let mut t = table(&[
+        "id",
+        "name",
+        "key",
+        "profile",
+        "client",
+        "workloads",
+        "last used",
+        "",
+    ]);
     for k in &keys.keys {
         t.add_row(vec![
             k.id.clone(),
             s(&k.name),
             s(&k.masked),
             s(&k.profile),
+            s(&k.client),
             if k.workload_scope.is_empty() {
                 "all".into()
             } else {

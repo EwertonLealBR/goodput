@@ -1,6 +1,7 @@
 //! Errors, with readable messages, hints and stable process exit codes.
 
 use crate::CONSOLE_KEYS_URL;
+use crate::device::DeviceLoginFailure;
 use serde_json::Value;
 use std::fmt;
 
@@ -41,6 +42,13 @@ pub enum Error {
     /// The base URL isn't a usable URL.
     #[error("invalid base URL {0:?}")]
     InvalidBaseUrl(String),
+    /// A device sign-in ended without a key: expired, denied, or an
+    /// unknown or already used device code.
+    #[error("sign-in failed: {message}")]
+    DeviceLogin {
+        failure: DeviceLoginFailure,
+        message: String,
+    },
 }
 
 /// An error answer from the API: `{"error": {"message", "type", "param", "code"}}`.
@@ -164,6 +172,7 @@ impl Error {
             Error::Transport { .. } => exit::UNAVAILABLE,
             Error::Decode(_) | Error::Config(_) => exit::FAILURE,
             Error::InvalidBaseUrl(_) => exit::USAGE,
+            Error::DeviceLogin { .. } => exit::AUTH,
             Error::Api(e) => match e.status {
                 401 => exit::AUTH,
                 403 => exit::FORBIDDEN,
@@ -178,10 +187,22 @@ impl Error {
     /// A suggestion for what to do next, if there is an obvious one.
     pub fn hint(&self) -> Option<String> {
         let auth = format!(
-            "Run `goodput auth use-key <key>` or set GOODPUT_API_KEY. Create a key at {CONSOLE_KEYS_URL}"
+            "Run `goodput auth login`, or `goodput auth use-key <key>`, or set GOODPUT_API_KEY. Create a key at {CONSOLE_KEYS_URL}"
         );
         match self {
             Error::MissingApiKey => Some(auth),
+            Error::DeviceLogin { failure, .. } => Some(
+                match failure {
+                    DeviceLoginFailure::Expired => {
+                        "Codes are valid for 15 minutes. Start the sign-in again and approve it in the console"
+                    }
+                    DeviceLoginFailure::Denied => {
+                        "If that was a mistake, start the sign-in again and approve it"
+                    }
+                    DeviceLoginFailure::InvalidGrant => "Start the sign-in again",
+                }
+                .into(),
+            ),
             Error::Transport { .. } => {
                 Some("Check your network connection, or the base URL (--base-url / GOODPUT_BASE_URL)".into())
             }

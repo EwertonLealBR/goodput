@@ -39,7 +39,20 @@ cargo install --locked --path crates/goodput-cli
 goodput --version     # goodput 0.1.0
 ```
 
-Create an API key at <https://console.goodput.dev/keys>, then save it. The key is checked against the API before it is stored:
+Sign in with your browser. `goodput auth login` prints a short code, opens the console, and saves a new API key to your profile once you approve it there:
+
+```sh
+goodput auth login              # --no-browser on a remote machine, --dev for a dev key
+goodput auth status             # which account and key you're using
+```
+
+<p align="center">
+  <img src="docs/assets/login.png" alt="Terminal: goodput auth login prints a console URL and the code to check, waits for approval, then prints the account it signed in to and the new key's name, profile and config path; goodput auth status then shows the account, the key with client goodput-cli and who approved it" width="860">
+</p>
+
+<sub>A real capture against a local build of the Goodput API, with the sign-in approved through the console's approval endpoint while the CLI waited. Regenerate with [`scripts/screenshots/run.sh --login`](scripts/screenshots/run.sh).</sub>
+
+Only approve a sign-in you just started yourself: the console page shows which tool is asking and the key it will create. Already have a key? Save it instead; it is checked against the API before it is stored:
 
 ```sh
 goodput auth use-key gp_live_…
@@ -68,7 +81,7 @@ In CI, skip the config file and set `GOODPUT_API_KEY` instead.
 
 | Area | Commands | What you get |
 |---|---|---|
-| Auth | `auth use-key`, `auth status`, `auth logout` | Verified keys saved per profile; `status` shows which key, which API and whether it works |
+| Auth | `auth login`, `auth use-key`, `auth status`, `auth logout` | Browser sign-in that saves a new key per profile, or a pasted key; `status` shows the account, key and API, and whether it works |
 | Workloads | `workloads list`, `show`, `estimate`, `performance` | Runs, success rate, cost against baseline, cost per success; live model mix and savings; latency, TTFT and error rate per model |
 | Suggestions | `suggestions list`, `suggestions accept` | Workloads suggested for untagged traffic, created in one command |
 | Runs and receipts | `runs list`, `runs show`, `receipts show`, `receipts export` | Search runs by workload and outcome; step timelines; per-request receipts; receipts as JSON Lines |
@@ -90,12 +103,13 @@ Every command has `--help`. Global flags (`--json`, `--profile`, `--base-url`), 
 
 ### Known limits in v0.1
 
-- `goodput keys list` needs a console session, which API keys can't provide yet. It exits with code 4 and points you to <https://console.goodput.dev/keys>.
-- `goodput auth login` (browser sign-in) is not built yet; it tells you to use `auth use-key`.
+- `goodput keys list` needs a console session, which API keys (including the one `auth login` saves) can't provide. It exits with code 4 and points you to <https://console.goodput.dev/keys>.
+- Keys are stored in the config file (mode `0600`), not in the OS keychain.
 
 ## Roadmap
 
-- Browser sign-in (`goodput auth login`), which also unlocks key management from the CLI.
+- Key management from the CLI.
+- Storing keys in the OS keychain.
 - Prebuilt binaries on GitHub releases. The release workflow (`.github/workflows/release.yml`) already builds Linux, macOS and Windows archives with checksums when a `v*` tag is pushed; no release has been cut yet.
 - Homebrew, npm and Scoop packages.
 - Client models generated from the OpenAPI spec instead of written by hand.
@@ -129,6 +143,26 @@ for w in client.list_workloads(&Default::default()).await?.workloads {
 }
 ```
 
+### Browser sign-in for your own tool
+
+`goodput-client` also runs the sign-in `goodput auth login` uses (the OAuth 2.0 device authorization grant), so other tools can sign in to Goodput under their own name. ultrallm and lmdistill are meant to use it this way:
+
+```rust
+use goodput_client::{Client, device::DeviceLoginRequest};
+
+let client = Client::builder().build()?;
+let req = DeviceLoginRequest::new("ultrallm").name("ultrallm on build-01");
+let token = client
+    .device_login(&req, |auth| {
+        eprintln!("Open {} and check the code {}", auth.browser_url(), auth.user_code);
+    })
+    .await?;
+// token.access_token is the new gp_… key, returned once: store it.
+// token.key.client == Some("ultrallm"), token.account is who approved it.
+```
+
+`device_login` waits the server's `interval` between polls and backs off on `slow_down`. It ends with `Error::DeviceLogin` when the code expires, the user denies it, or the device code is unknown. For your own UI, use `device_start`, `device_poll` and `device_wait`.
+
 ## Development
 
 ```sh
@@ -139,7 +173,7 @@ cargo test --workspace
 
 Integration tests run the real binary against a [`wiremock`](https://crates.io/crates/wiremock) server, so they need no network or API key. CI runs them on Linux, macOS and Windows, plus an MSRV (1.88) build.
 
-Screenshots: `scripts/screenshots/run.sh` regenerates `docs/assets/help.png`; `run.sh --live` also captures the other two against whatever API your active profile points at (see the comments in the script).
+Screenshots: `scripts/screenshots/run.sh` regenerates `docs/assets/help.png`; `run.sh --live` also captures the quickstart and estimate images against whatever API your active profile points at, and `run.sh --login` captures `login.png` (see the comments in the script).
 
 ## Contributing, security, licence
 

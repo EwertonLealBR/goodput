@@ -151,7 +151,12 @@ impl Client {
         u
     }
 
-    fn request(&self, method: Method, segments: &[&str], auth: bool) -> Result<RequestBuilder> {
+    pub(crate) fn request(
+        &self,
+        method: Method,
+        segments: &[&str],
+        auth: bool,
+    ) -> Result<RequestBuilder> {
         let mut rb = self.http.request(method, self.url(segments));
         if auth {
             let key = self.api_key.as_ref().ok_or(Error::MissingApiKey)?;
@@ -190,7 +195,7 @@ impl Client {
         ))))
     }
 
-    async fn json(&self, rb: RequestBuilder) -> Result<Value> {
+    pub(crate) async fn json(&self, rb: RequestBuilder) -> Result<Value> {
         let resp = self.send(rb, true).await?;
         let url = resp.url().to_string();
         let bytes = resp.bytes().await.map_err(|e| Error::Transport {
@@ -231,6 +236,15 @@ impl Client {
     pub async fn verify_key(&self) -> Result<Value> {
         self.onboarding_raw().await
     }
+
+    /// `GET /v1/me`: the account, user and key behind the credentials.
+    pub async fn me_raw(&self) -> Result<Value> {
+        self.get_raw(&["v1", "me"], &[]).await
+    }
+    typed!(
+        /// `GET /v1/me`.
+        me => me_raw() -> Me
+    );
 
     // ------------------------------------------------------------ workloads
 
@@ -453,7 +467,7 @@ impl Client {
     }
 }
 
-fn decode<T: DeserializeOwned>(v: Value) -> Result<T> {
+pub(crate) fn decode<T: DeserializeOwned>(v: Value) -> Result<T> {
     serde_json::from_value(v).map_err(|e| Error::Decode(e.to_string()))
 }
 

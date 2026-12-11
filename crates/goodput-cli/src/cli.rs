@@ -32,7 +32,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Sign in with an API key, check or remove credentials.
+    /// Sign in (browser or API key), check or remove credentials.
     #[command(subcommand)]
     Auth(AuthCmd),
     /// Workloads: named streams of traffic, with stats, estimates and performance.
@@ -72,8 +72,9 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum AuthCmd {
-    /// Browser sign-in (coming soon; use `auth use-key` for now).
-    Login,
+    /// Sign in with your browser: approve this device in the console and a new
+    /// API key is saved to the profile.
+    Login(LoginArgs),
     /// Save an API key to the profile, after checking it works.
     UseKey {
         /// The `gp_…` key. Omit (or pass `-`) to read it from stdin.
@@ -86,6 +87,19 @@ pub enum AuthCmd {
     Status,
     /// Remove the API key from the profile.
     Logout,
+}
+
+#[derive(Debug, Args)]
+pub struct LoginArgs {
+    /// Don't try to open a browser; just print the URL and code.
+    #[arg(long)]
+    pub no_browser: bool,
+    /// Name for the new key [default: "goodput-cli on <hostname>"].
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
+    /// Make the new key a dev key (dev traffic: separate stats, caps and retention).
+    #[arg(long)]
+    pub dev: bool,
 }
 
 // ---------------------------------------------------------------- workloads
