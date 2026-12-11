@@ -10,7 +10,11 @@
 # (goodput-dev/api-goodput-dev, private) with a scratch Postgres and Redis,
 # workloads `support-bot` and `contract-review`, and simllm
 # (goodput-dev/simllm) as the OpenRouter upstream (OPENROUTER_API_BASE), so
-# model replies are simllm's synthetic text. Set GOODPUT_CONFIG to a throwaway
+# model replies are simllm's synthetic text. Keep simllm's replies short (an
+# output length around 12 tokens): the gateway counts streamed output as at
+# least one token per 4 bytes, and simllm's whole-word tokens are longer than
+# that, so a long reply is cut at `--max-tokens 40` and the receipt then shows
+# a failed outcome. Set GOODPUT_CONFIG to a throwaway
 # config file and run `goodput --base-url http://127.0.0.1:<port> auth use-key
 # <key>` first.
 #

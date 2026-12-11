@@ -166,8 +166,7 @@ fn print_receipt(r: &Receipt) {
     ];
     if let Some(why) = &r.why {
         if let Some(reasons) = why.get("reasons").and_then(Value::as_array) {
-            let text: Vec<String> = reasons.iter().map(compact).collect();
-            rows.push(("Why", text.join(" ")));
+            rows.push(("Why", sentences(reasons.iter().map(compact))));
         }
         if let Some(p) = why.get("predicted_success").and_then(Value::as_f64) {
             rows.push(("Predicted success", pct(Some(p))));
@@ -177,6 +176,17 @@ fn print_receipt(r: &Receipt) {
         rows.push(("Warnings", compact(&Value::Array(r.warnings.clone()))));
     }
     println!("{}", show(&kv(&rows)));
+}
+
+/// Join reason fragments as sentences: each ends with a full stop, so
+/// "a" and "b." read as "a. b." rather than running together.
+fn sentences(parts: impl Iterator<Item = String>) -> String {
+    parts
+        .map(|p| p.trim().trim_end_matches('.').to_string())
+        .filter(|p| !p.is_empty())
+        .map(|p| p + ".")
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -204,5 +214,19 @@ mod tests {
         );
         assert!(parse_time("yesterday", now).is_err());
         assert!(parse_time("5y", now).is_err());
+    }
+
+    #[test]
+    fn reasons_read_as_sentences() {
+        let parts = [
+            "Read as a final step",
+            "5 models fit",
+            "Baseline. Cheaper later.",
+            " ",
+        ];
+        assert_eq!(
+            sentences(parts.iter().map(|s| s.to_string())),
+            "Read as a final step. 5 models fit. Baseline. Cheaper later."
+        );
     }
 }

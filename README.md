@@ -15,10 +15,10 @@
 `goodput` is the command line for [Goodput](https://goodput.dev), the outcome router that sits upstream of OpenRouter. It lists your workloads with cost per successful outcome, shows the receipt for any request, sets guards and the kill switch, and sends chat through `goodput/auto`. It is a single Rust binary built on the `goodput-client` crate in this repo.
 
 <p align="center">
-  <img src="docs/assets/quickstart.png" alt="Terminal: goodput chat sends a prompt to the support-bot workload and prints the streamed reply and its receipt id; goodput receipts show then prints that receipt: workload, step type, chosen model, cost against the baseline, latency, outcome and why the model was chosen" width="860">
+  <img src="docs/assets/quickstart.png" alt="Terminal: goodput chat sends a prompt to the support-bot workload and prints the streamed reply and its receipt id; goodput receipts show then prints that receipt: workload, step type, chosen model, cost against the baseline, latency, outcome and why the model was chosen; the outcome is success" width="860">
 </p>
 
-<sub>A real capture against a local build of the Goodput API, with [simllm](https://github.com/goodput-dev/simllm) standing in for OpenRouter, so the reply is synthetic text and the workload has no history yet (it is served by the baseline). simllm streams a token past `--max-tokens`, so the gateway cuts the stream and infers a failed outcome. Regenerate with [`scripts/screenshots/run.sh`](scripts/screenshots/run.sh).</sub>
+<sub>A real capture against a local build of the Goodput API, with [simllm](https://github.com/goodput-dev/simllm) standing in for OpenRouter, so the reply is synthetic text. The workload has no history yet, so it is served by the baseline; the reply finished within `--max-tokens`, so the outcome is a success. Regenerate with [`scripts/screenshots/run.sh`](scripts/screenshots/run.sh).</sub>
 
 ## Why goodput
 
@@ -143,6 +143,6 @@ Screenshots: `scripts/screenshots/run.sh` regenerates `docs/assets/help.png`; `r
 
 ## Contributing, security, licence
 
-Issues and pull requests are welcome; run the three commands above before opening one. Report security problems privately to hello@goodput.dev, not in a public issue.
+Issues and pull requests are welcome; run the three commands above before opening one. Report security problems privately, not in a public issue: see [SECURITY.md](SECURITY.md).
 
 Apache-2.0, see [LICENSE](LICENSE). © Goodput
