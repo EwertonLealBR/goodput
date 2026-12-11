@@ -1,139 +1,123 @@
+<div align="center">
+
 # goodput
 
-**Pay for outcomes, not tokens.** `goodput` is the command line for [Goodput](https://goodput.dev), the outcome router that sits upstream of OpenRouter: see what each workload costs per *successful* outcome, inspect the receipt behind every routing decision, set guards, and chat through `goodput/auto` from your terminal.
+**See what each workload costs per successful outcome, and the receipt behind every routing decision, from your terminal.**
 
-```console
-$ goodput workloads list
-ID               NAME             RUNS  SUCCESS     COST   BASELINE  PER SUCCESS  LAST SEEN
-contract-review  Contract review  9,210   93.0%  $812.40  $3,120.00      $0.0950  2026-12-05 10:00
-support-bot      Support bot      4,118   88.2%  $164.10    $702.55      $0.0452  2026-12-05 09:58
+[![CI](https://github.com/goodput-dev/goodput/actions/workflows/ci.yml/badge.svg)](https://github.com/goodput-dev/goodput/actions/workflows/ci.yml)
+[![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-docs.goodput.dev-c6ef3a.svg)](https://docs.goodput.dev)
 
-$ goodput chat "Summarise RFC 9110 in one sentence"
-HTTP semantics, defined independently of any one wire protocol version...
+[Website](https://goodput.dev) · [Docs](https://docs.goodput.dev) · [Quickstart](#quickstart-in-60-seconds) · [Part of Goodput OSS](https://github.com/goodput-dev)
 
-[qwen/qwen3-235b-a22b-2507 · $0.0004 (baseline $0.0091) · receipt rcpt_01JEX…]
-```
+</div>
 
-## Install
+`goodput` is the command line for [Goodput](https://goodput.dev), the outcome router that sits upstream of OpenRouter. It lists your workloads with cost per successful outcome, shows the receipt for any request, sets guards and the kill switch, and sends chat through `goodput/auto`. It is a single Rust binary built on the `goodput-client` crate in this repo.
+
+<p align="center">
+  <img src="docs/assets/quickstart.png" alt="Terminal: goodput chat sends a prompt to the support-bot workload and prints the streamed reply and its receipt id; goodput receipts show then prints that receipt: workload, step type, chosen model, cost against the baseline, latency, outcome and why the model was chosen" width="860">
+</p>
+
+<sub>A real capture against a local build of the Goodput API, with [simllm](https://github.com/goodput-dev/simllm) standing in for OpenRouter, so the reply is synthetic text and the workload has no history yet (it is served by the baseline). simllm streams a token past `--max-tokens`, so the gateway cuts the stream and infers a failed outcome. Regenerate with [`scripts/screenshots/run.sh`](scripts/screenshots/run.sh).</sub>
+
+## Why goodput
+
+- **Know what success costs, not just what tokens cost.** `goodput workloads list` puts runs, success rate, spend, baseline spend and cost per successful outcome side by side for every workload.
+- **Audit any routing decision in one command.** `goodput receipts show` gives the model chosen, why, what it cost, what your baseline would have cost and the outcome.
+- **Stop runaway spend from the terminal.** `goodput guards freeze` stops a user, key, workload or the whole account at once; `guards list` shows budgets, spend and recent guard events.
+- **Price a workload before you move it.** `goodput estimate` projects monthly cost and model mix from a description or a sample of your requests.
+- **Script it.** Every command takes `--json` and prints the API's response unchanged, and exit codes tell auth, permission, budget and network failures apart.
+
+## Quickstart in 60 seconds
+
+Install from source (needs Rust 1.88 or newer):
 
 ```sh
-cargo install --git https://github.com/goodput-dev/goodput goodput-cli
+git clone https://github.com/goodput-dev/goodput
+cd goodput
+cargo install --locked --path crates/goodput-cli
+goodput --version     # goodput 0.1.0
 ```
 
-This installs the `goodput` binary. Prebuilt binaries for Linux, macOS and Windows are attached to each [GitHub release](https://github.com/goodput-dev/goodput/releases).
+Create an API key at <https://console.goodput.dev/keys>, then save it. The key is checked against the API before it is stored:
 
-Coming soon: `brew install goodput-dev/tap/goodput`, `npm i -g @goodput/cli`, `scoop install goodput`.
+```sh
+goodput auth use-key gp_live_…
+# or keep it out of your shell history:
+pbpaste | goodput auth use-key
+```
 
-## Quickstart
+Send a request and look at its receipt:
 
-1. Create an API key in the console: <https://console.goodput.dev/keys>
-2. Save it (the key is checked against the API before it's stored):
-
-   ```sh
-   goodput auth use-key gp_live_…
-   # or keep it out of your shell history:
-   pbpaste | goodput auth use-key
-   ```
-
-3. Look around:
-
-   ```sh
-   goodput auth status
-   goodput workloads list
-   goodput runs list --workload contract-review --outcome failure
-   goodput receipts show rcpt_01JEXAMPLE0000000000000001
-   ```
-
-4. Send traffic and report how it went:
-
-   ```sh
-   goodput chat "Classify this ticket: refund not received" --model "goodput/auto|id:support-bot"
-   goodput outcomes --receipt rcpt_… --success --label ticket_resolved
-   ```
+```sh
+goodput chat "Classify this ticket: refund not received" --workload support-bot
+goodput receipts show rcpt_…          # the id printed under the reply
+goodput workloads list
+goodput guards list
+```
 
 In CI, skip the config file and set `GOODPUT_API_KEY` instead.
 
-## Commands
+<p align="center">
+  <img src="docs/assets/estimate.png" alt="Terminal: goodput estimate projects monthly cost, baseline, cost per success and model mix for 200,000 support-ticket requests a month; goodput guards list shows the monthly and daily budgets, spend, limits, safety settings and a runaway-guard event that throttled a repeated request" width="860">
+</p>
 
-| Command | What it does | API |
+<sub>Same local setup. The guard event is real: sending the same prompt several times within a few minutes while preparing these captures tripped the runaway guard.</sub>
+
+## Features
+
+| Area | Commands | What you get |
 |---|---|---|
-| `goodput auth login` | Browser sign-in (coming soon; points you to `use-key`) | – |
-| `goodput auth use-key [KEY]` | Verify a key and save it to the profile (`-`/stdin supported, `--no-verify`) | `GET /v1/onboarding` |
-| `goodput auth status` | Active profile, base URL, masked key, and whether it works | `GET /v1/onboarding` |
-| `goodput auth logout` | Remove the key from the profile | – |
-| `goodput workloads list` | Workloads with runs, success rate, cost vs baseline, cost per success | `GET /v1/workloads` |
-| `goodput workloads show <id>` | Configuration and stats for one workload | `GET /v1/workloads/{id}` |
-| `goodput workloads estimate <id>` | Live estimate: model mix, projected cost, savings opportunities | `GET /v1/workloads/{id}/estimate` |
-| `goodput workloads performance <id>` | Latency, TTFT and error rate per model (`--hours 1..168`) | `GET /v1/workloads/{id}/performance` |
-| `goodput suggestions list` | Suggested workloads for untagged traffic | `GET /v1/workloads` |
-| `goodput suggestions accept <id>` | Create the suggested workload (`--workload` to rename) | `POST /v1/workloads/suggestions/{id}/accept` |
-| `goodput runs list` | Search runs (`--workload --outcome --sort --query --limit --cursor`) | `GET /v1/runs` |
-| `goodput runs show <run_id>` | Run receipt with the step timeline: model per step, switches, escalations | `GET /v1/runs/{run_id}` |
-| `goodput receipts show <id>` | One request's receipt: chosen model, why, cost, counterfactuals | `GET /v1/receipts/{id}` |
-| `goodput receipts export` | Receipts as JSON Lines (`--from 7d --to now --workload -o file.jsonl`) | `GET /v1/export/receipts` |
-| `goodput outcomes` | Report a run or request outcome (`--run/--receipt`, `--success/--failure/--status`, `--score`, `--label`) | `POST /v1/outcomes` |
-| `goodput estimate` | Pre-flight estimate (`--current-model --requests-per-month`, `--sample file.jsonl` or `--description`) | `POST /v1/estimate` |
-| `goodput guards list` | Budgets, spend, active freezes, recent guard events | `GET /v1/guards` |
-| `goodput guards freeze <scope> [target]` | Kill switch for a `user`, `key`, `workload` or the `account` | `POST /v1/guards/freeze` |
-| `goodput guards unfreeze <scope> [target]` | Lift a freeze | `POST /v1/guards/unfreeze` |
-| `goodput keys list` | API keys (needs a console session today, see below) | `GET /v1/keys` |
-| `goodput billing` | Outcomes and savings this period, plan, usage, estimated invoice | `GET /v1/billing` |
-| `goodput chat "<prompt>"` | Chat completion, streamed (`--model`, `--system`, `--workload`, `--no-stream`) | `POST /v1/chat/completions` |
-| `goodput completions <shell>` | Shell completions for bash, zsh, fish, PowerShell, elvish | – |
+| Auth | `auth use-key`, `auth status`, `auth logout` | Verified keys saved per profile; `status` shows which key, which API and whether it works |
+| Workloads | `workloads list`, `show`, `estimate`, `performance` | Runs, success rate, cost against baseline, cost per success; live model mix and savings; latency, TTFT and error rate per model |
+| Suggestions | `suggestions list`, `suggestions accept` | Workloads suggested for untagged traffic, created in one command |
+| Runs and receipts | `runs list`, `runs show`, `receipts show`, `receipts export` | Search runs by workload and outcome; step timelines; per-request receipts; receipts as JSON Lines |
+| Outcomes | `outcomes` | Report success, failure, a score or a label for a run or a request |
+| Estimates | `estimate` | Pre-flight cost and model mix from a description or a `--sample` JSONL file |
+| Guards | `guards list`, `guards freeze`, `guards unfreeze` | Budgets, spend, active freezes, recent guard events; a kill switch per user, key, workload or account |
+| Billing | `billing` | Outcomes and savings this period, plan, usage and the estimated invoice |
+| Chat | `chat` | Streamed completions through `goodput/auto` (or any model string), with the receipt id |
+| Shell | `completions` | Completions for bash, zsh, fish, PowerShell and elvish |
 
-Run `goodput <command> --help` for every flag.
+Every command has `--help`. Global flags (`--json`, `--profile`, `--base-url`), exit codes, profiles and the full command-to-endpoint map are in [docs/reference.md](docs/reference.md).
 
-### Global flags
+<details>
+<summary><code>goodput --help</code></summary>
 
-| Flag | Env | Meaning |
+<img src="docs/assets/help.png" alt="Terminal: goodput --help listing the commands auth, workloads, suggestions, runs, receipts, outcomes, estimate, guards, keys, billing, chat and completions, and the global options --json, --profile and --base-url" width="860">
+
+</details>
+
+### Known limits in v0.1
+
+- `goodput keys list` needs a console session, which API keys can't provide yet. It exits with code 4 and points you to <https://console.goodput.dev/keys>.
+- `goodput auth login` (browser sign-in) is not built yet; it tells you to use `auth use-key`.
+
+## Roadmap
+
+- Browser sign-in (`goodput auth login`), which also unlocks key management from the CLI.
+- Prebuilt binaries on GitHub releases. The release workflow (`.github/workflows/release.yml`) already builds Linux, macOS and Windows archives with checksums when a `v*` tag is pushed; no release has been cut yet.
+- Homebrew, npm and Scoop packages.
+- Client models generated from the OpenAPI spec instead of written by hand.
+
+## How it fits
+
+`goodput` talks to the hosted Goodput API. The open-source tools below run on your own infrastructure; each stands on its own.
+
+| tool | what it does | site |
 |---|---|---|
-| `--json` | | Print the API's JSON response unchanged (pipe it to `jq`) |
-| `--profile <name>` | `GOODPUT_PROFILE` | Config profile to use |
-| `--base-url <url>` | `GOODPUT_BASE_URL` | API origin, default `https://api.goodput.dev` |
+| **[ultrallm](https://github.com/goodput-dev/ultrallm)** | Run every LLM provider behind one gateway your security team will approve: OpenAI-compatible, virtual keys, budgets, caching, guardrails, tamper-evident audit and signed builds. | [ultrallm.goodput.dev](https://ultrallm.goodput.dev) |
+| **[LMStore](https://github.com/goodput-dev/lmstore)** | See what your models actually did: store every trace over OTLP and query it with **LMQL**, a query language built for LLM traces. | [lmstore.goodput.dev](https://lmstore.goodput.dev) |
+| **[simllm](https://github.com/goodput-dev/simllm)** | Test your LLM stack without paying for tokens: a synthetic provider with realistic streaming, latency, refusals and errors, fully offline. | [simllm.goodput.dev](https://simllm.goodput.dev) |
+| **[lmdistill](https://github.com/goodput-dev/lmdistill)** | Research automated distillation end to end: find the workloads worth distilling, generate data from a teacher, train a student and check it before it ships. | [lmdistill.goodput.dev](https://lmdistill.goodput.dev) |
+| **[route-switch](https://github.com/goodput-dev/route-switch)** | Route across providers and let prompts improve themselves: an OpenAI-compatible router with MIPROv2 prompt optimisation and per-route analytics. | [route-switch.goodput.dev](https://route-switch.goodput.dev) |
+| **goodput** (this repo) | Drive Goodput from your terminal or scripts: workloads, receipts, guards, estimates and chat. | [docs.goodput.dev](https://docs.goodput.dev) |
 
-### Exit codes
-
-| Code | Meaning |
-|---|---|
-| 0 | Success |
-| 1 | Request rejected (400/409/422) or other failure |
-| 2 | Bad command-line usage |
-| 3 | Not authenticated (no key, or 401) |
-| 4 | Not allowed (403), including console-only endpoints |
-| 5 | Not found (404) |
-| 6 | Budget, plan or rate limit (402/429) |
-| 7 | API unavailable (5xx) or network error |
-
-### Key management
-
-`GET /v1/keys` (and creating or revoking keys) currently requires a console session; API keys get `403`. `goodput keys list` says so plainly and points to <https://console.goodput.dev/keys>. It will work from the CLI once browser sign-in (`goodput auth login`) lands.
-
-## Configuration
-
-Profiles live in `~/.config/goodput/config.toml` (`$XDG_CONFIG_HOME/goodput/config.toml` if set; `%APPDATA%\goodput\config.toml` on Windows; `GOODPUT_CONFIG` points elsewhere). The file is written with mode `0600`.
-
-```toml
-default_profile = "default"
-
-[profiles.default]
-api_key = "gp_live_…"
-
-[profiles.staging]
-api_key = "gp_test_…"
-base_url = "https://api.staging.goodput.dev"
-```
-
-Precedence, strongest first:
-
-- **API key:** `GOODPUT_API_KEY`, then the profile's `api_key`.
-- **Base URL:** `--base-url`, then `GOODPUT_BASE_URL`, then the profile's `base_url`, then `https://api.goodput.dev`.
-- **Profile:** `--profile`, then `GOODPUT_PROFILE`, then `default_profile`, then `default`.
-
-`goodput --profile staging --base-url https://api.staging.goodput.dev auth use-key gp_test_…` saves both the key and the base URL to the `staging` profile.
+ultrallm can send traffic to Goodput's outcome router; `goodput` is how you then inspect and control that traffic. simllm is what this repo's screenshots use as the upstream.
 
 ## Using the library
 
-The API client is a separate crate, [`goodput-client`](crates/goodput-client), for other tools that talk to Goodput (it's what the CLI is built on). It gives you the config/profile resolution, typed models for the main endpoints, `*_raw` variants that return the exact JSON, SSE streaming for chat, and errors with readable messages and exit codes.
+The API client is a separate crate, [`goodput-client`](crates/goodput-client), for other tools that talk to Goodput. It provides profile resolution, typed models for the main endpoints, `*_raw` variants that return the exact JSON, SSE streaming for chat, and errors with readable messages and exit codes.
 
 ```rust
 use goodput_client::{Client, config::{Config, Overrides}};
@@ -153,12 +137,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Integration tests run the real binary against a [`wiremock`](https://crates.io/crates/wiremock) server, so no network or API key is needed.
+Integration tests run the real binary against a [`wiremock`](https://crates.io/crates/wiremock) server, so they need no network or API key. CI runs them on Linux, macOS and Windows, plus an MSRV (1.88) build.
 
-The client is hand-written from the [OpenAPI spec](https://docs.goodput.dev) for v0.1. Generating the models from `openapi/goodput.yaml` is a planned follow-up.
+Screenshots: `scripts/screenshots/run.sh` regenerates `docs/assets/help.png`; `run.sh --live` also captures the other two against whatever API your active profile points at (see the comments in the script).
 
-Releases: push a `vX.Y.Z` tag. The release workflow builds Linux (gnu, musl; x86_64, aarch64), macOS (x86_64, arm64) and Windows (x86_64, arm64) archives with SHA-256 checksums.
+## Contributing, security, licence
 
-## License
+Issues and pull requests are welcome; run the three commands above before opening one. Report security problems privately to hello@goodput.dev, not in a public issue.
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0, see [LICENSE](LICENSE). © Goodput
