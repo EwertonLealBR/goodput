@@ -6,9 +6,9 @@ Reference for `goodput` v0.1. The [README](../README.md) covers install and the 
 
 | Command | What it does | API |
 |---|---|---|
-| `goodput auth login` | Browser sign-in (not built yet; points you to `use-key`) | – |
+| `goodput auth login` | Browser sign-in: prints a code and URL, opens the browser (`--no-browser` to skip), waits for approval in the console, saves the new key to the profile (`--name`, `--dev`) | `POST /v1/auth/device`, `POST /v1/auth/device/token` |
 | `goodput auth use-key [KEY]` | Verify a key and save it to the profile (`-`/stdin supported, `--no-verify`) | `GET /v1/onboarding` |
-| `goodput auth status` | Active profile, base URL, masked key, and whether it works | `GET /v1/onboarding` |
+| `goodput auth status` | Active profile, base URL, masked key, whether it works, and the account, key and user behind it | `GET /v1/me` (falls back to `GET /v1/onboarding` on servers without it) |
 | `goodput auth logout` | Remove the key from the profile | – |
 | `goodput workloads list` | Workloads with runs, success rate, cost vs baseline, cost per success | `GET /v1/workloads` |
 | `goodput workloads show <id>` | Configuration and stats for one workload | `GET /v1/workloads/{id}` |
@@ -25,7 +25,7 @@ Reference for `goodput` v0.1. The [README](../README.md) covers install and the 
 | `goodput guards list` | Budgets, spend, active freezes, recent guard events | `GET /v1/guards` |
 | `goodput guards freeze <scope> [target]` | Kill switch for a `user`, `key`, `workload` or the `account` | `POST /v1/guards/freeze` |
 | `goodput guards unfreeze <scope> [target]` | Lift a freeze | `POST /v1/guards/unfreeze` |
-| `goodput keys list` | API keys (needs a console session today, see below) | `GET /v1/keys` |
+| `goodput keys list` | API keys with the tool (`client`) each was made for (needs a console session today, see below) | `GET /v1/keys` |
 | `goodput billing` | Outcomes and savings this period, plan, usage, estimated invoice | `GET /v1/billing` |
 | `goodput chat "<prompt>"` | Chat completion, streamed (`--model`, `--system`, `--workload`, `--max-tokens`, `--no-stream`) | `POST /v1/chat/completions` |
 | `goodput completions <shell>` | Shell completions for bash, zsh, fish, PowerShell, elvish | – |
@@ -45,7 +45,7 @@ Reference for `goodput` v0.1. The [README](../README.md) covers install and the 
 | 0 | Success |
 | 1 | Request rejected (400/409/422) or other failure |
 | 2 | Bad command-line usage |
-| 3 | Not authenticated (no key, or 401) |
+| 3 | Not authenticated (no key, or 401), or browser sign-in expired or was denied |
 | 4 | Not allowed (403), including console-only endpoints |
 | 5 | Not found (404) |
 | 6 | Budget, plan or rate limit (402/429) |
@@ -74,6 +74,17 @@ Precedence, strongest first:
 
 `goodput --profile staging --base-url https://api.staging.goodput.dev auth use-key gp_test_…` saves both the key and the base URL to the `staging` profile.
 
+## Browser sign-in
+
+`goodput auth login` uses the OAuth 2.0 device authorization grant (RFC 8628):
+
+1. It asks the API for a code (`POST /v1/auth/device` with `client: "goodput-cli"`, the key name, default `goodput-cli on <hostname>`, and the key profile, `prod` or `dev` with `--dev`).
+2. It prints the console URL and the code, and opens the URL in your browser unless you pass `--no-browser` (or set `GOODPUT_NO_BROWSER`, or there is no display). The code and instructions go to stderr, so `--json` output stays clean.
+3. You check the tool, key name and code in the console at `/device`, and approve or deny. Only approve a sign-in you just started yourself.
+4. Meanwhile the CLI polls `POST /v1/auth/device/token` every `interval` seconds, waiting longer when the API answers `slow_down`. Once approved it saves the new key to the selected profile, like `auth use-key` does (with `--base-url` recorded if you gave one), and prints the account. It exits with code 3 if the code expires (15 minutes) or the sign-in is denied.
+
+The key is a normal API key for the account, tagged `client: goodput-cli`; it shows in the console's key list and can be revoked there. Signing in again makes another key; the previous one keeps working until you revoke it.
+
 ## Key management
 
-`GET /v1/keys` (and creating or revoking keys) currently requires a console session; API keys get `403`. `goodput keys list` says so and points to <https://console.goodput.dev/keys>. It will work from the CLI once browser sign-in (`goodput auth login`) lands.
+`GET /v1/keys` (and creating or revoking keys) currently requires a console session; API keys get `403`, including the key `auth login` saves. `goodput keys list` says so and points to <https://console.goodput.dev/keys>.

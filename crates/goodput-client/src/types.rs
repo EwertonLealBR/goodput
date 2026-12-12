@@ -643,6 +643,45 @@ pub struct ApiKey {
     pub profile: Option<String>,
     #[serde(default)]
     pub dev_daily_cap_usd: Option<f64>,
+    /// The tool the key was made for, e.g. `goodput-cli` for a key from
+    /// `goodput auth login`; `null` for keys created in the console.
+    #[serde(default)]
+    pub client: Option<String>,
+}
+
+// ---------------------------------------------------------------- identity
+
+/// The account (organisation) a key or session belongs to.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// A console user.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct User {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+/// `GET /v1/me`: who the credentials belong to.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Me {
+    /// `key` for an API key, `session` for a console session.
+    pub auth: String,
+    pub account: Account,
+    /// The console user: for a session, the signed-in user; for a key, the
+    /// user who created or approved it, if known.
+    #[serde(default)]
+    pub user: Option<User>,
+    /// The key making the request (`null` for a session).
+    #[serde(default)]
+    pub key: Option<ApiKey>,
 }
 
 // ---------------------------------------------------------------- billing

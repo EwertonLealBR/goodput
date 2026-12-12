@@ -1,32 +1,188 @@
 use super::read_stdin;
 use crate::Exit;
-use crate::cli::AuthCmd;
+use crate::cli::{AuthCmd, LoginArgs};
 use crate::context::Ctx;
-use crate::output::{kv, print_json, show};
+use crate::output::{self as out, kv, print_json, s, show};
 use anyhow::Result;
 use goodput_client::config::{ENV_API_KEY, Source, mask_key};
+use goodput_client::device::{DeviceAuthorization, DeviceLoginRequest};
 use goodput_client::error::exit;
+use goodput_client::types::Me;
 use goodput_client::{CONSOLE_KEYS_URL, DEFAULT_BASE_URL, Error};
 use serde_json::{Value, json};
+use std::io::IsTerminal;
+
+/// The `client` this CLI signs in as; shown in the console and on the key.
+pub const CLIENT: &str = "goodput-cli";
 
 pub async fn run(ctx: &mut Ctx, cmd: AuthCmd) -> Result<()> {
     match cmd {
-        AuthCmd::Login => login(),
+        AuthCmd::Login(a) => login(ctx, a).await,
         AuthCmd::UseKey { key, no_verify } => use_key(ctx, key, no_verify).await,
         AuthCmd::Status => status(ctx).await,
         AuthCmd::Logout => logout(ctx),
     }
 }
 
-fn login() -> Result<()> {
-    eprintln!("Browser sign-in for the CLI is coming soon.");
+async fn login(ctx: &mut Ctx, a: LoginArgs) -> Result<()> {
+    let name = a
+        .name
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .or_else(|| hostname().map(|h| format!("{CLIENT} on {h}")));
+    let mut req = DeviceLoginRequest::new(CLIENT);
+    req.name = name;
+    if a.dev {
+        req.profile = Some("dev".into());
+    }
+
+    let open_browser = !a.no_browser;
+    let token = ctx
+        .client
+        .device_login(&req, |auth| show_code(auth, open_browser))
+        .await?;
+
+    let profile = ctx.settings.profile.clone();
+    let record_base = ctx.settings.base_url_source == Source::Override
+        && ctx.settings.base_url != DEFAULT_BASE_URL;
+    let p = ctx.config.profile_mut(&profile);
+    let replaced = p
+        .api_key
+        .as_deref()
+        .is_some_and(|k| !k.trim().is_empty() && k != token.access_token);
+    p.api_key = Some(token.access_token.clone());
+    if record_base {
+        p.base_url = Some(ctx.settings.base_url.clone());
+    }
+    ctx.config.save()?;
+    let path = ctx
+        .config
+        .path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let key = &token.key;
+    let masked = key
+        .masked
+        .clone()
+        .unwrap_or_else(|| mask_key(&token.access_token));
+
+    if ctx.json {
+        print_json(&json!({
+            "profile": profile,
+            "config_path": path,
+            "account": token.account,
+            "key": key,
+        }));
+    } else {
+        let account = match &token.account.name {
+            Some(n) if !n.is_empty() => format!("{n} ({})", token.account.id),
+            _ => token.account.id.clone(),
+        };
+        eprintln!();
+        println!("Signed in to {account}.");
+        let mut rows = vec![
+            ("Account", account),
+            ("Key", format!("{masked} \"{}\" ({})", s(&key.name), key.id)),
+            ("Key profile", s(&key.profile)),
+            ("Profile", profile.clone()),
+            ("Config", out::tilde(&path)),
+        ];
+        if record_base {
+            rows.push(("Base URL", ctx.settings.base_url.clone()));
+        }
+        println!("{}", show(&kv(&rows)));
+        if replaced {
+            eprintln!(
+                "note: this replaced the key previously saved in profile \"{profile}\"; that key still works until you revoke it at {CONSOLE_KEYS_URL}"
+            );
+        }
+    }
+    if ctx.settings.api_key_source == Source::Override {
+        eprintln!("note: {ENV_API_KEY} is set and takes precedence over the saved key");
+    }
+    Ok(())
+}
+
+/// Print the code and URL (to stderr, so `--json` output stays clean) and
+/// try to open the browser.
+fn show_code(auth: &DeviceAuthorization, open_browser: bool) {
+    let tty = std::io::stderr().is_terminal();
+    let bold = |t: &str| {
+        if tty {
+            format!("\x1b[1m{t}\x1b[0m")
+        } else {
+            t.to_string()
+        }
+    };
+    eprintln!("To sign in, open this page and check the code matches:");
     eprintln!();
-    eprintln!("For now, create an API key in the console and save it:");
-    eprintln!("  1. Open {CONSOLE_KEYS_URL}");
-    eprintln!("  2. goodput auth use-key <gp_…key>");
+    eprintln!("  {}", auth.browser_url());
     eprintln!();
-    eprintln!("Or set GOODPUT_API_KEY in your environment (CI, scripts).");
-    Err(Exit::new(exit::FAILURE, "`goodput auth login` isn't available yet").into())
+    eprintln!("  Code: {}", bold(&auth.user_code));
+    eprintln!();
+    if open_browser && open_url(auth.browser_url()) {
+        eprintln!("Opened your browser. If it didn't open, use the link above.");
+    } else if auth.verification_uri_complete.is_some() {
+        eprintln!("Or go to {} and enter the code.", auth.verification_uri);
+    }
+    let mins = auth.expires_in.div_ceil(60);
+    eprintln!("Waiting for approval (the code expires in {mins} minutes; Ctrl-C to cancel)...");
+}
+
+/// Best effort: open `url` in the default browser. Never blocks.
+fn open_url(url: &str) -> bool {
+    use std::process::{Command, Stdio};
+    if std::env::var_os("GOODPUT_NO_BROWSER").is_some() {
+        return false;
+    }
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = Command::new("open");
+        c.arg(url);
+        c
+    } else if cfg!(windows) {
+        let mut c = Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    } else {
+        // Without a display there's no browser to open.
+        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            return false;
+        }
+        let mut c = Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
+/// This machine's name, for the default key name.
+fn hostname() -> Option<String> {
+    let from_env = ["HOSTNAME", "COMPUTERNAME"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .map(|h| h.trim().to_string())
+        .find(|h| !h.is_empty());
+    let name = from_env.or_else(|| {
+        let out = std::process::Command::new("hostname")
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let h = String::from_utf8(out.stdout).ok()?.trim().to_string();
+        (!h.is_empty()).then_some(h)
+    })?;
+    // Keep the key name within the API's 100 characters.
+    let short: String = name
+        .split('.')
+        .next()
+        .unwrap_or(&name)
+        .chars()
+        .take(60)
+        .collect();
+    Some(short)
 }
 
 async fn use_key(ctx: &mut Ctx, key: Option<String>, no_verify: bool) -> Result<()> {
@@ -98,7 +254,7 @@ async fn use_key(ctx: &mut Ctx, key: Option<String>, no_verify: bool) -> Result<
         "Key {} {verified} to profile \"{profile}\".",
         mask_key(&key)
     );
-    println!("Config: {path}");
+    println!("Config: {}", out::tilde(&path));
     if record_base {
         println!(
             "Base URL {} recorded for this profile.",
@@ -123,14 +279,23 @@ async fn status(ctx: &Ctx) -> Result<()> {
         other => other.to_string(),
     };
 
-    let check = match &s.api_key {
+    // `GET /v1/me`; servers without it (404) fall back to a plain key check.
+    let check: Result<Option<Value>, Error> = match &s.api_key {
         None => Err(Error::MissingApiKey),
-        Some(_) => ctx.client.verify_key().await,
+        Some(_) => match ctx.client.me_raw().await {
+            Ok(v) => Ok(Some(v)),
+            Err(Error::Api(e)) if e.status == 404 => ctx.client.verify_key().await.map(|_| None),
+            Err(e) => Err(e),
+        },
+    };
+    let me: Option<Me> = match &check {
+        Ok(Some(v)) => serde_json::from_value(v.clone()).ok(),
+        _ => None,
     };
 
     if ctx.json {
         let (ok, detail) = match &check {
-            Ok(v) => (true, v.clone()),
+            Ok(v) => (true, v.clone().unwrap_or(Value::Null)),
             Err(e) => (false, json!({ "error": e.to_string() })),
         };
         print_json(&json!({
@@ -141,7 +306,7 @@ async fn status(ctx: &Ctx) -> Result<()> {
             "api_key": s.api_key.as_deref().map(mask_key),
             "api_key_source": key_src,
             "authenticated": ok,
-            "onboarding": detail,
+            "me": detail,
         }));
     } else {
         let auth = match &check {
@@ -151,7 +316,7 @@ async fn status(ctx: &Ctx) -> Result<()> {
         };
         let mut rows = vec![
             ("Profile", s.profile.clone()),
-            ("Config", path),
+            ("Config", out::tilde(&path)),
             (
                 "Base URL",
                 format!("{} ({})", s.base_url, s.base_url_source),
@@ -165,27 +330,40 @@ async fn status(ctx: &Ctx) -> Result<()> {
             ),
             ("Authenticated", auth),
         ];
-        if let Ok(v) = &check
-            && let Some(steps) = v.get("steps").and_then(Value::as_array)
-        {
-            let reached: Vec<&str> = steps
-                .iter()
-                .filter(|st| !st.get("at").is_none_or(Value::is_null))
-                .filter_map(|st| st.get("step").and_then(Value::as_str))
-                .collect();
+        if let Some(me) = &me {
             rows.push((
-                "Onboarding",
-                format!(
-                    "{}/{} steps{}",
-                    reached.len(),
-                    steps.len(),
-                    if reached.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" ({})", reached.join(", "))
-                    }
-                ),
+                "Account",
+                match &me.account.name {
+                    Some(n) if !n.is_empty() => format!("{n} ({})", me.account.id),
+                    _ => me.account.id.clone(),
+                },
             ));
+            if let Some(k) = &me.key {
+                let mut d = format!("{} ({})", out::s(&k.name), k.id);
+                let tags: Vec<String> = [
+                    k.client.as_ref().map(|c| format!("client {c}")),
+                    k.profile.as_ref().map(|p| format!("profile {p}")),
+                    (!k.workload_scope.is_empty())
+                        .then(|| format!("workloads {}", k.workload_scope.join(", "))),
+                    (k.frozen == Some(true)).then(|| "frozen".to_string()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                if !tags.is_empty() {
+                    d.push_str(&format!("; {}", tags.join(", ")));
+                }
+                rows.push(("Key", d));
+            }
+            if let Some(u) = &me.user {
+                let who = match (&u.name, &u.email) {
+                    (Some(n), Some(e)) if !n.is_empty() => format!("{n} <{e}>"),
+                    (_, Some(e)) => e.clone(),
+                    (Some(n), None) => n.clone(),
+                    (None, None) => u.id.clone(),
+                };
+                rows.push(("Created by", who));
+            }
         }
         println!("{}", show(&kv(&rows)));
     }

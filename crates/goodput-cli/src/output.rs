@@ -156,6 +156,19 @@ pub fn print_json(v: &Value) {
     );
 }
 
+/// A path for people to read: `~/…` for paths under the home directory.
+pub fn tilde(path: &str) -> String {
+    if cfg!(unix)
+        && let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+        && let Some(rest) = path.strip_prefix(home.trim_end_matches('/'))
+        && rest.starts_with('/')
+    {
+        return format!("~{rest}");
+    }
+    path.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,6 +14,8 @@
 //!   for the main endpoints, plus `*_raw` variants returning the exact JSON;
 //! * [`types`]: response models from the OpenAPI spec, with
 //!   `serde_json::Value` fallbacks where the schema is loose;
+//! * [`device`]: browser sign-in for command-line tools (the device
+//!   authorization grant), reusable by any tool with its own `client` name;
 //! * [`Error`]: HTTP and transport errors mapped to readable messages and
 //!   stable exit codes.
 //!
@@ -33,6 +35,7 @@
 
 pub mod client;
 pub mod config;
+pub mod device;
 pub mod error;
 pub mod stream;
 pub mod types;
