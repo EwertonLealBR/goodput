@@ -44,4 +44,4 @@ Tests need no network and no API key: the CLI tests run the real binary against 
 - Start from issues labelled `agent-ready`: https://github.com/goodput-dev/goodput/issues?q=is%3Aissue+is%3Aopen+label%3Aagent-ready
 - Project board: https://github.com/orgs/goodput-dev/projects/1
 - Comment on the issue to claim it before you start. One issue per pull request.
-- Run fmt, clippy and the tests before opening a PR. Report security problems privately as described in `SECURITY.md`, not in an issue.
+- Run fmt, clippy and the tests before opening a PR. Security problems: never open a public issue or PR. Report them privately from the repository's **Security** tab, then **Report a vulnerability**.
