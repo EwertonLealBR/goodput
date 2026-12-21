@@ -175,6 +175,12 @@ Integration tests run the real binary against a [`wiremock`](https://crates.io/c
 
 Screenshots: `scripts/screenshots/run.sh` regenerates `docs/assets/help.png`; `run.sh --live` also captures the quickstart and estimate images against whatever API your active profile points at, and `run.sh --login` captures `login.png` (see the comments in the script).
 
+### Releasing
+
+1. Move the `[Unreleased]` entries in [CHANGELOG.md](CHANGELOG.md) under a new `## [X.Y.Z] - YYYY-MM-DD` heading and bump the crate versions.
+2. Tag `vX.Y.Z` on main and push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`).
+3. The release workflow builds the archives and publishes the GitHub Release with that CHANGELOG.md section as its notes. If the section is missing, the release job fails.
+
 ## Contributing, security, licence
 
 Issues and pull requests are welcome; run the three commands above before opening one. Report security problems privately, not in a public issue: see [SECURITY.md](SECURITY.md).
