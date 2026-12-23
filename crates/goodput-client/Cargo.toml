@@ -24,6 +24,7 @@ toml.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile.workspace = true
 tokio.workspace = true
 wiremock.workspace = true
